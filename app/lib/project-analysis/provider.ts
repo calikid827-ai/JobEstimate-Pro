@@ -4,6 +4,7 @@ import { STUDY_MODEL } from "../plan-study/provider"
 import { ProviderOutcomeError } from "../plan-study/runner"
 import { ANALYSIS_LIMITS, ProjectAnalysisError, type AnalysisPacket, type AnalysisResult } from "./types"
 import { analysisOutputSchema } from "./validation"
+import { countStagingTrial, logStagingGeneration, stagingTrialFor, type TrialLog } from "./staging-trial"
 
 export const PROJECT_ANALYSIS_MODEL = STUDY_MODEL
 export const PROJECT_ANALYSIS_INSTRUCTION_VERSION = "project-package-reader-v1"
@@ -27,13 +28,16 @@ export function analysisContext(packet: AnalysisPacket) {
   return text
 }
 /** Production has no environment/request switch for synthetic execution. */
-export function createProjectAnalysisProvider(deps: { clientFactory?: () => OpenAI } = {}): ProjectAnalysisProvider {
+export function createProjectAnalysisProvider(deps: { clientFactory?: () => OpenAI; trialEnvironment?: NodeJS.ProcessEnv; trialLogger?: (entry: TrialLog) => void } = {}): ProjectAnalysisProvider {
   return {
     async ready() {
       if (!deps.clientFactory && !process.env.OPENAI_API_KEY) throw new ProjectAnalysisError(503, "ANALYSIS_MODEL_UNAVAILABLE", "The configured package reader is unavailable. No provider attempt was made.")
     },
     async review(packet) {
-      const client = deps.clientFactory?.() ?? new OpenAI({ apiKey: process.env.OPENAI_API_KEY, maxRetries: 0, timeout: 60000 })
+      // Existing explicit SDK test dependencies may omit the hosted-only gate.
+      // Neither browser input nor an environment flag can inject a dependency.
+      const trial = deps.clientFactory && !deps.trialEnvironment ? null : stagingTrialFor(packet, deps.trialEnvironment ?? process.env, deps.trialLogger)
+      const client = deps.clientFactory?.() ?? new OpenAI({ apiKey: process.env.OPENAI_API_KEY, maxRetries: 0, timeout: 60000, ...(trial ? { project: trial.configuration.openaiProjectId } : {}) })
       const { $schema: schemaVersion, ...schema } = z.toJSONSchema(analysisOutputSchema)
       void schemaVersion
       const content: Array<{ type: "input_text"; text: string } | { type: "input_image"; image_url: string; detail: "high" }> = [{ type: "input_text", text: analysisContext(packet) }]
@@ -41,10 +45,13 @@ export function createProjectAnalysisProvider(deps: { clientFactory?: () => Open
         content.push({ type: "input_text", text: JSON.stringify({ suppliedImage: { fileId: source.fileId, sourceVersion: source.sourceVersion, sourceSha256: source.sourceSha256, pageNumber: source.pageNumber, imageSha256: source.imageSha256, role: source.role } }) })
         content.push({ type: "input_image", image_url: `data:${source.image.mime};base64,${Buffer.from(source.image.bytes).toString("base64")}`, detail: "high" })
       }
+      const body: OpenAI.Responses.ResponseCreateParamsNonStreaming = { model: PROJECT_ANALYSIS_MODEL, instructions: PROJECT_ANALYSIS_INSTRUCTIONS, input: [{ role: "user", content }], text: { format: { type: "json_schema", name: "project_package_analysis", strict: true, schema } }, max_output_tokens: ANALYSIS_LIMITS.outputTokens, store: false, stream: false }
+      const receipt = trial ? await countStagingTrial(trial, client, packet, body) : null
       let response: Awaited<ReturnType<typeof client.responses.create>>
       try {
-        response = await client.responses.create({ model: PROJECT_ANALYSIS_MODEL, instructions: PROJECT_ANALYSIS_INSTRUCTIONS, input: [{ role: "user", content }], text: { format: { type: "json_schema", name: "project_package_analysis", strict: true, schema } }, max_output_tokens: ANALYSIS_LIMITS.outputTokens, store: false, stream: false }, { maxRetries: 0, timeout: 60000 })
-      } catch { throw new ProviderOutcomeError("PROVIDER_OUTCOME_UNKNOWN") }
+        response = await client.responses.create(body, { maxRetries: 0, timeout: 60000 })
+      } catch (error) { if (trial && receipt) logStagingGeneration(trial, receipt, error, "unknown"); throw new ProviderOutcomeError("PROVIDER_OUTCOME_UNKNOWN") }
+      if (trial && receipt) logStagingGeneration(trial, receipt, response)
       const usage = response.usage ? { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens } : undefined
       if (!usage || !Number.isSafeInteger(usage.inputTokens) || usage.inputTokens < 0 || !Number.isSafeInteger(usage.outputTokens) || usage.outputTokens < 0) throw new ProviderOutcomeError("PROVIDER_USAGE_UNKNOWN")
       if (response.status !== "completed" || !response.output_text) throw new ProviderOutcomeError("PROVIDER_INCOMPLETE", usage)
