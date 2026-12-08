@@ -8596,7 +8596,7 @@ return await respondAndCache({
   }
 }
 
-export async function handleGeneratePost(req: NextRequest, auth?: OwnerAuthAdapter) {
+async function handleGeneratePost(req: NextRequest, auth?: OwnerAuthAdapter) {
   return withOwnerResponse(() => generatePost(req, auth))
 }
 

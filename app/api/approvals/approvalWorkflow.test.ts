@@ -148,7 +148,7 @@ const estimateSnapshot = {
 }
 
 test("POST /api/approvals reuses an existing proposal for the same owner and local estimate", async () => {
-  const { handleApprovalSnapshotPost } = await import("./route")
+  const { handleApprovalSnapshotPost } = await import("./handler")
   const { client, calls } = makeSupabaseMock((call) => {
     if (
       call.table === "estimate_proposals" &&
@@ -202,7 +202,7 @@ test("POST /api/approvals reuses an existing proposal for the same owner and loc
 })
 
 test("GET /api/approvals/[token] returns a minimized public proposal payload", async () => {
-  const { handlePublicApprovalGet } = await import("./[token]/route")
+  const { handlePublicApprovalGet } = await import("./[token]/handler")
   const { client } = makeSupabaseMock((call) => {
     if (call.table === "approval_links" && call.action === "select") {
       return {
@@ -238,7 +238,7 @@ test("GET /api/approvals/[token] returns a minimized public proposal payload", a
 })
 
 test("POST /api/approvals/[token]/approve is idempotent when already approved", async () => {
-  const { handleApprovalSubmitPost } = await import("./[token]/approve/route")
+  const { handleApprovalSubmitPost } = await import("./[token]/approve/handler")
   const { client, calls } = makeSupabaseMock((call) => {
     if (call.table === "approval_links" && call.action === "select") {
       return {
@@ -304,7 +304,7 @@ test("POST /api/approvals/[token]/approve is idempotent when already approved", 
 })
 
 test("POST /api/approvals/[token]/approve returns existing invoice on duplicate invoice insert", async () => {
-  const { handleApprovalSubmitPost } = await import("./[token]/approve/route")
+  const { handleApprovalSubmitPost } = await import("./[token]/approve/handler")
   let invoiceReadCount = 0
   const { client } = makeSupabaseMock((call) => {
     if (call.table === "approval_links" && call.action === "select") {
@@ -372,7 +372,7 @@ test("POST /api/approvals/[token]/approve returns existing invoice on duplicate 
 })
 
 test("GET /api/approvals/status requires a verified session before data lookup", async () => {
-  const { handleApprovalStatusGet } = await import("./status/route")
+  const { handleApprovalStatusGet } = await import("./status/handler")
   const { client, calls } = makeSupabaseMock(() => {
     throw new Error("Supabase should not be called without ownerSyncToken")
   })
@@ -403,7 +403,7 @@ function approveRequest(signatureDataUrl: unknown) {
 }
 
 test("POST /api/approvals/[token]/approve rejects unreadable signatures before any database call", async () => {
-  const { handleApprovalSubmitPost } = await import("./[token]/approve/route")
+  const { handleApprovalSubmitPost } = await import("./[token]/approve/handler")
   const rejected: Array<[string, string]> = [
     ["attribute breakout", 'x" onerror="alert(1)'],
     ["synthetic oversized payload", `data:image/png;base64,${"AAAA".repeat(SIGNATURE_MAX_ENCODED_CHARS / 4 + 1)}`],
@@ -429,7 +429,7 @@ test("POST /api/approvals/[token]/approve rejects unreadable signatures before a
 })
 
 test("POST /api/approvals/[token]/approve stores a valid PNG signature unchanged", async () => {
-  const { handleApprovalSubmitPost } = await import("./[token]/approve/route")
+  const { handleApprovalSubmitPost } = await import("./[token]/approve/handler")
   const { client, calls } = makeSupabaseMock((call) => {
     if (call.table === "approval_links" && call.action === "select") {
       return { data: { proposal_id: "proposal_1", status: "active", expires_at: null }, error: null }
@@ -490,7 +490,7 @@ function approvalStatusClient(storedSignature: unknown) {
 }
 
 async function readStoredSignatureThroughStatus(storedSignature: unknown) {
-  const { handleApprovalStatusGet } = await import("./status/route")
+  const { handleApprovalStatusGet } = await import("./status/handler")
   const { client } = approvalStatusClient(storedSignature)
   const res = await handleApprovalStatusGet(
     new Request("https://jobestimatepro.test/api/approvals/status", {

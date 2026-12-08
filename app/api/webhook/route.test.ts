@@ -206,7 +206,7 @@ function makeSignedWebhookRequest(event: ReturnType<typeof makeWebhookEvent>) {
 }
 
 async function makeNoProcessingRoute() {
-  const { createWebhookPostHandler } = await import("./route")
+  const { createWebhookPostHandler } = await import("./handler")
   const { client, calls } = makeSupabaseMock(() => ({
     data: null,
     error: { message: "Unexpected Supabase call" },
@@ -292,7 +292,8 @@ for (const secretState of ["missing", "empty"] as const) {
           throw new Error("Unexpected " + kind + " work")
         }
         globalThis.fetch = unexpected("fetch")
-        const { POST, createWebhookPostHandler } = await import(${JSON.stringify(new URL("./route.ts", import.meta.url).href)})
+        const { POST } = await import(${JSON.stringify(new URL("./route.ts", import.meta.url).href)})
+        const { createWebhookPostHandler } = await import(${JSON.stringify(new URL("./handler.ts", import.meta.url).href)})
         assert.equal(typeof POST, "function")
         const request = {
           headers: { get: unexpected("headers") },
@@ -321,7 +322,7 @@ for (const secretState of ["missing", "empty"] as const) {
 }
 
 test("configured signed webhook processes the entitlement and records the event", async () => {
-  const { createWebhookPostHandler } = await import("./route")
+  const { createWebhookPostHandler } = await import("./handler")
   process.env.VERCEL_ENV = "preview"
   const { client, calls } = makeSuccessfulWebhookSupabaseMock()
   const deps = makeDeps(client)
@@ -350,7 +351,7 @@ test("configured signed webhook processes the entitlement and records the event"
 })
 
 test("checkout.session.completed activates entitlement before recording the event as processed", async () => {
-  const { handleSupportedStripeWebhookEvent } = await import("./route")
+  const { handleSupportedStripeWebhookEvent } = await import("./handler")
   const { client, calls } = makeSupabaseMock((call) => {
     if (call.table === "stripe_webhook_events" && call.action === "select") {
       return { data: null, error: null }
@@ -389,7 +390,7 @@ test("checkout.session.completed activates entitlement before recording the even
 })
 
 test("duplicate already-processed events return safely without re-applying entitlement", async () => {
-  const { handleSupportedStripeWebhookEvent } = await import("./route")
+  const { handleSupportedStripeWebhookEvent } = await import("./handler")
   const { client, calls } = makeSupabaseMock((call) => {
     if (call.table === "stripe_webhook_events" && call.action === "select") {
       return { data: { event_id: "evt_checkout_completed" }, error: null }
@@ -411,7 +412,7 @@ test("duplicate already-processed events return safely without re-applying entit
 })
 
 test("entitlement activation failure does not permanently block a later Stripe retry", async () => {
-  const { handleSupportedStripeWebhookEvent } = await import("./route")
+  const { handleSupportedStripeWebhookEvent } = await import("./handler")
   const first = makeSupabaseMock((call) => {
     if (call.table === "stripe_webhook_events" && call.action === "select") {
       return { data: null, error: null }
@@ -461,7 +462,7 @@ test("entitlement activation failure does not permanently block a later Stripe r
 })
 
 test("subscription item periods populate entitlement period fields", async () => {
-  const { handleSupportedStripeWebhookEvent } = await import("./route")
+  const { handleSupportedStripeWebhookEvent } = await import("./handler")
   const { client, calls } = makeSuccessfulWebhookSupabaseMock()
 
   const response = await handleSupportedStripeWebhookEvent(
@@ -488,7 +489,7 @@ test("subscription item periods populate entitlement period fields", async () =>
 })
 
 test("top-level subscription periods remain preferred over item periods", async () => {
-  const { handleSupportedStripeWebhookEvent } = await import("./route")
+  const { handleSupportedStripeWebhookEvent } = await import("./handler")
   const { client, calls } = makeSuccessfulWebhookSupabaseMock()
 
   const response = await handleSupportedStripeWebhookEvent(
@@ -516,7 +517,7 @@ test("top-level subscription periods remain preferred over item periods", async 
 })
 
 test("canceled subscription remains active through a future item period end", async () => {
-  const { handleSupportedStripeWebhookEvent } = await import("./route")
+  const { handleSupportedStripeWebhookEvent } = await import("./handler")
   const { client, calls } = makeSuccessfulWebhookSupabaseMock()
 
   const response = await handleSupportedStripeWebhookEvent(

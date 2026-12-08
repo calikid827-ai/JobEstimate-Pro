@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import test from "node:test"
 import { SupabaseProjectLibraryStore } from "./supabase-store"
 import { emptyInventory } from "./service"
@@ -75,4 +76,42 @@ test("whole-inventory production writes fail and normalized mutations send only 
   assert.ok(!rpcs.some(call => call.name === "project_library_save"))
   await assert.rejects(store.saveFiles(owner, project, [value, value, value], 1), /one file/)
   assert.equal((await store.get("foreign-owner", project)).files.length, emptyInventory("foreign-owner", project).files.length)
+})
+
+/** Definition checks only: no SQL, hosted access or Storage operation is executed. */
+const setupSql = readFileSync(new URL("../../../database/project-library-v1.sql", import.meta.url), "utf8")
+
+test("private Storage guards are atomic, restrictive and scoped without replacing Plan Study policies", () => {
+  const guardStart = setupSql.indexOf("do $$"), guardEnd = setupSql.indexOf("$$;", guardStart)
+  const bucketCreation = setupSql.indexOf("insert into storage.buckets(")
+  assert.ok(setupSql.indexOf("begin;") < guardStart && guardStart < guardEnd && guardEnd < bucketCreation)
+  assert.ok(bucketCreation < setupSql.lastIndexOf("commit;"))
+  const guard = setupSql.slice(guardStart, guardEnd)
+  for (const [name, table, column] of [["project_library_private_objects", "objects", "bucket_id"], ["project_library_private_bucket", "buckets", "id"]]) {
+    assert.ok(guard.includes(`create policy ${name} on storage.${table} as restrictive for all to public`))
+    assert.ok(guard.includes(`using (${column} <> 'project-originals-private') with check (${column} <> 'project-originals-private')`))
+    assert.ok(guard.includes(`polname='${name}' and polrelid='storage.${table}'::pg_catalog.regclass`))
+    assert.ok(guard.includes(`pg_get_expr(polqual,polrelid)='(${column} <> ''project-originals-private''::text)'`))
+    assert.ok(guard.includes(`pg_get_expr(polwithcheck,polrelid)='(${column} <> ''project-originals-private''::text)'`))
+  }
+  assert.equal((guard.match(/not polpermissive and polcmd='\*' and polroles=array\[0\]::oid\[\]/g) ?? []).length, 2)
+  assert.ok(guard.includes("raise exception 'PROJECT_STORAGE_RLS_REQUIRED'"))
+  assert.ok(guard.includes("raise exception 'PROJECT_STORAGE_POLICY_MISMATCH'"))
+  assert.ok(guard.includes("public is distinct from false or file_size_limit is distinct from 104857600"))
+  assert.ok(guard.includes("raise exception 'PROJECT_BUCKET_CONFIG_MISMATCH'"))
+  assert.doesNotMatch(setupSql, /(?:create|alter|drop)\s+policy\s+plan_study_/i)
+  assert.doesNotMatch(setupSql, /(?:delete\s+from|truncate(?:\s+table)?)\s+storage\.(?:objects|buckets)/i)
+  assert.doesNotMatch(setupSql, /alter\s+table\s+storage\.(?:objects|buckets)/i)
+})
+
+test("library readiness fails closed unless both Storage RLS guards and the bounded private bucket remain intact", () => {
+  const start = setupSql.indexOf("create or replace function public.project_library_ready()")
+  const ready = setupSql.slice(start, setupSql.indexOf("$$;", start))
+  assert.ok(ready.includes("id='project-originals-private' and public=false and file_size_limit=104857600"))
+  for (const table of ["objects", "buckets"]) assert.ok(ready.includes(`relrowsecurity from pg_catalog.pg_class where oid='storage.${table}'::pg_catalog.regclass`))
+  for (const policy of ["project_library_private_objects", "project_library_private_bucket"]) assert.ok(ready.includes(`polname='${policy}'`))
+  assert.equal((ready.match(/not polpermissive and polcmd='\*' and polroles=array\[0\]::oid\[\]/g) ?? []).length, 2)
+  assert.equal((ready.match(/pg_get_expr\(polqual,polrelid\)/g) ?? []).length, 2)
+  assert.equal((ready.match(/pg_get_expr\(polwithcheck,polrelid\)/g) ?? []).length, 2)
+  assert.ok(ready.includes("then 2 else 0 end"))
 })

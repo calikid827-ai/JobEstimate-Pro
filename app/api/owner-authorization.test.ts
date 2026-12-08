@@ -65,10 +65,10 @@ test("actual protected handlers verify bearer identity before private records, q
     return new Request(`https://jobestimatepro.test${path}`, { method: body === undefined ? "GET" : "POST", headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), origin: "https://jobestimatepro.test", "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   }
   try {
-    const { handleApprovalSnapshotPost } = await import("./approvals/route")
-    const { handleApprovalStatusGet } = await import("./approvals/status/route")
-    const { handleEntitlementPost } = await import("./entitlement/route")
-    const { handleCheckoutPost } = await import("./checkout/route")
+    const { handleApprovalSnapshotPost } = await import("./approvals/handler")
+    const { handleApprovalStatusGet } = await import("./approvals/status/handler")
+    const { handleEntitlementPost } = await import("./entitlement/handler")
+    const { handleCheckoutPost } = await import("./checkout/handler")
     const { POST: generate } = await import("./generate/route")
     const untouched = database(() => { throw new Error("Rejected request touched persistence") })
 
