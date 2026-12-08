@@ -10,6 +10,7 @@ const owner = "synthetic-owner", project = "synthetic-project", hash = "a".repea
 function fixture() {
   const file: ProjectFile = { id: "synthetic-file", ownerId: owner, projectId: project, name: "Source.txt", relativePath: "Source.txt", mimeType: "text/plain", size: 42, sha256: hash, sourceVersion: 1, active: true, status: "uploaded", preparation: "prepared", pageCount: 1, pages: [], pageStats: { prepared: 1, failed: 0, textCharacters: 11 }, contentStatus: "not_loaded", createdAt: "2026-11-16", objectKey: `${owner}/${project}/synthetic-file/original` }
   const operations: Operation[] = [], rpcs: Array<{ name: string; args: unknown }> = []
+  const uploadSignatures: Array<{ bucket: string; objectKey: string; upsert: boolean }> = []
   let revision = 1
   const page = { pageNumber: 1, extraction: "complete", review: "pending", textCharacters: 11 }
   function from(table: string) {
@@ -33,9 +34,25 @@ function fixture() {
     }
     return query
   }
-  const client = { from, rpc: async (name: string, args?: unknown) => { rpcs.push({ name, args }); if (name === "project_library_save_files") revision++; return { data: name === "project_library_ready" ? 2 : revision, error: null } } }
-  return { store: new SupabaseProjectLibraryStore(client as never), operations, rpcs, file }
+  const client = { from, rpc: async (name: string, args?: unknown) => { rpcs.push({ name, args }); if (name === "project_library_save_files") revision++; return { data: name === "project_library_ready" ? 2 : revision, error: null } },
+    storage: { from: (bucket: string) => ({ async createSignedUploadUrl(objectKey: string, { upsert }: { upsert: boolean }) {
+      uploadSignatures.push({ bucket, objectKey, upsert })
+      return { data: { token: "synthetic-upload-token" }, error: null }
+    } }) },
+  }
+  return { store: new SupabaseProjectLibraryStore(client as never), operations, rpcs, file, uploadSignatures }
 }
+
+test("production upload tickets use the signed TUS endpoint and an object-only capability", async t => {
+  const previous = process.env.NEXT_PUBLIC_SUPABASE_URL
+  t.after(() => { if (previous === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL; else process.env.NEXT_PUBLIC_SUPABASE_URL = previous })
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://synthetic.supabase.co"
+  const { store, file, uploadSignatures } = fixture()
+  const ticket = await store.ticket(owner, file)
+  assert.equal(ticket.endpoint, "https://synthetic.storage.supabase.co/storage/v1/upload/resumable/sign")
+  assert.deepEqual(ticket.headers, { "x-signature": "synthetic-upload-token" })
+  assert.deepEqual(uploadSignatures, [{ bucket: "project-originals-private", objectKey: file.objectKey, upsert: false }])
+})
 
 test("real production adapter uses owner/project-filtered bounded queries without inventory text or snapshots", async () => {
   const { store, operations, file } = fixture()

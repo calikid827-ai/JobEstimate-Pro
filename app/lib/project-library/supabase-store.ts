@@ -106,7 +106,7 @@ export class SupabaseProjectLibraryStore implements ProjectLibraryStore {
     if (signed.error || !signed.data) unavailable()
     const url = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!)
     if (url.hostname.endsWith(".supabase.co")) url.hostname = url.hostname.replace(/\.supabase\.co$/, ".storage.supabase.co")
-    url.pathname = "/storage/v1/upload/resumable"; url.search = ""; url.hash = ""
+    url.pathname = "/storage/v1/upload/resumable/sign"; url.search = ""; url.hash = ""
     return { endpoint: url.href, headers: { "x-signature": signed.data!.token }, bucket: PROJECT_BUCKET, objectKey: file.objectKey, chunkBytes: PROJECT_LIMITS.chunkBytes }
   }
   async download(ownerId: string, file: ProjectFile) {

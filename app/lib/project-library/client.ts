@@ -3,10 +3,15 @@ import { PROJECT_LIMITS, type ProjectFile, type ProjectInventory, type ProjectIn
 function checkCurrent(isCurrent: () => boolean, signal?: AbortSignal) {
   if (signal?.aborted || !isCurrent()) throw new Error("Project or owner changed. Transfer stopped; reselect the original to resume its retained upload.")
 }
-function storageURL(value: string, endpoint: string) {
+function storageURL(value: string, endpoint: string, restartLegacySession = false) {
   const url = new URL(value, endpoint), allowed = new URL(endpoint)
-  if (url.origin !== allowed.origin || !url.pathname.startsWith(allowed.pathname + "/") || url.username || url.password || url.search || url.hash) throw new Error("Storage returned an unexpected upload location.")
-  return url.href
+  if (url.origin === allowed.origin && !url.username && !url.password && !url.search && !url.hash) {
+    if (url.pathname.startsWith(allowed.pathname + "/")) return url.href
+    // A saved session on the former unsigned endpoint can be replaced for this original.
+    const signedPath = "/storage/v1/upload/resumable/sign"
+    if (restartLegacySession && allowed.pathname === signedPath && url.pathname !== signedPath && /^\/storage\/v1\/upload\/resumable\/[^/]+$/.test(url.pathname)) return ""
+  }
+  throw new Error("Storage returned an unexpected upload location.")
 }
 const offsetOf = (response: Response, size: number) => {
   const raw = response.headers.get("Upload-Offset")
@@ -26,7 +31,7 @@ export async function uploadProjectOriginal(options: {
   const endpoint = new URL(ticket.endpoint)
   if (endpoint.protocol !== "https:" && !(endpoint.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname))) throw new Error("Storage transfers require HTTPS or a controlled loopback test service.")
   const baseHeaders = { ...ticket.headers, "Tus-Resumable": "1.0.0" }
-  let uploadUrl = record.uploadUrl ? storageURL(record.uploadUrl, ticket.endpoint) : "", offset = 0
+  let uploadUrl = record.uploadUrl ? storageURL(record.uploadUrl, ticket.endpoint, true) : "", offset = 0
   if (uploadUrl) {
     checkCurrent(isCurrent, signal)
     const head = await fetcher(uploadUrl, { method: "HEAD", headers: baseHeaders, signal, redirect: "error", credentials: "omit" })

@@ -150,6 +150,39 @@ test("TUS session creation keeps exact metadata and rechecks context before tran
   assert.equal(patchCount, 0)
 })
 
+test("signed TUS replaces an obsolete saved session for the same original and rejects unrelated locations", async () => {
+  const { store, input } = fixture(), first = await registerProjectFile(store, owner, project, input())
+  const unsigned = await store.ticket(owner, first.file)
+  const ticket = { ...unsigned, endpoint: unsigned.endpoint + "/sign" }
+  const record = { ...first.file, uploadUrl: unsigned.endpoint + "/obsolete-session" }
+  const location = ticket.endpoint + "/new-session"
+  const calls: Array<[string, string]> = []
+  const fetcher: typeof fetch = async (url, init) => {
+    calls.push([String(url), init?.method ?? "GET"])
+    const headers = new Headers(init?.headers)
+    assert.equal(headers.get("x-signature"), unsigned.headers["x-signature"])
+    assert.equal(headers.has("authorization"), false)
+    if (init?.method === "POST") {
+      assert.equal(headers.get("x-upsert"), "false")
+      return new Response(null, { status: 201, headers: { Location: location } })
+    }
+    assert.equal(headers.get("Upload-Offset"), "0")
+    assert.ok(init?.body instanceof Blob)
+    assert.deepEqual(new Uint8Array(await init.body.arrayBuffer()), bytes)
+    return new Response(null, { status: 204, headers: { "Upload-Offset": String(bytes.length) } })
+  }
+  const onSession = async (url: string) => { assert.equal(url, location) }
+  const options = { file: new Blob([bytes]), ticket, fetcher, isCurrent: () => true, onSession }
+  await uploadProjectOriginal({ ...options, record })
+  assert.deepEqual(calls, [[ticket.endpoint, "POST"], [location, "PATCH"]])
+  for (const uploadUrl of ["https://unrelated.invalid/storage/v1/upload/resumable/old", record.uploadUrl + "?unexpected=1", unsigned.endpoint + "/different/route"]) {
+    await assert.rejects(uploadProjectOriginal({ ...options, record: { ...record, uploadUrl } }), /unexpected upload location/)
+  }
+  assert.equal(calls.length, 2)
+  const oldResponse: typeof fetch = async () => new Response(null, { status: 201, headers: { Location: record.uploadUrl } })
+  await assert.rejects(uploadProjectOriginal({ ...options, record: first.file, fetcher: oldResponse }), /unexpected upload location/)
+})
+
 test("metadata retries only CAS conflicts and owner changes block later results", async () => {
   let calls = 0, current = true
   const fetcher: typeof fetch = async () => { calls++; if (calls === 1) return Response.json({ code: "PROJECT_CHANGED", error: "Changed" }, { status: 409 }); return Response.json({ inventory: emptyInventory(owner, project) }) }
